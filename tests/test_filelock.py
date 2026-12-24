@@ -114,9 +114,13 @@ WindowsOnly = pytest.mark.skipif(sys.platform != "win32", reason="Windows only")
 @pytest.mark.parametrize(
     ("expected_error", "match", "bad_lock_file"),
     [
-        # WindowsFileLock raises the real Win32 error now, so accept its wording alongside os.open's.
+        # WindowsFileLock raises the real Win32 error now, so accept its wording alongside os.open's; NtCreateFile's
+        # path translation rejects an empty name as invalid rather than missing.
         pytest.param(
-            FileNotFoundError, "No such file or directory:|cannot find the (path|file)", "", id="blank_filename"
+            OSError,
+            "No such file or directory:|cannot find the (path|file)|Invalid argument|syntax is incorrect",
+            "",
+            id="blank_filename",
         ),
         pytest.param(ValueError, "embedded null (byte|character)", "\0", id="null_byte"),
         # Should be PermissionError on Windows
@@ -869,6 +873,16 @@ def test_windows_dangling_reparse_point_lock_file_rejected(tmp_path: Path) -> No
         FileLock(link, timeout=0).acquire()
 
     assert not target.exists()
+
+
+@WindowsOnly  # pragma: win32 cover
+def test_windows_nonblocking_acquire_does_not_wait_for_oplock(tmp_path: Path, mocker: MockerFixture) -> None:
+    nt_open = mocker.patch("filelock._windows._nt_open", return_value=(0, 0x00000108), autospec=True)
+
+    with pytest.raises(Timeout):
+        FileLock(str(tmp_path / "a")).acquire(blocking=False)
+
+    assert nt_open.call_count == 1
 
 
 @pytest.mark.skipif(sys.platform == "win32" or not hasattr(os, "O_NOFOLLOW"), reason="needs POSIX O_NOFOLLOW")
